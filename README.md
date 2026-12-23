@@ -1,64 +1,60 @@
 # Remote Travel Pinterest Publication
 
-Prépare et publie des articles de voyage sur Pinterest via l’API v5. Le flux reprend les étapes de sélection d’articles publiés, rédaction, recherche d’image et suivi des publications du projet source. L’entrée est un export CSV plutôt qu’une connexion directe à Google Sheets.
+Pipeline multi-profils conservant les étapes Google Sheets → Gemini → Unsplash → téléchargement binaire → Pinterest → mise à jour Sheets. Les scripts et leur ordre restent ceux du projet source.
 
-## Installation
+## Architecture
 
-Python 3.10 ou plus récent est nécessaire.
+| Étape | Fichier | Rôle |
+| --- | --- | --- |
+| 01 | `modules/01_filter_sheets_rows.py` | Sélectionne la première ligne publiée non partagée sur Pinterest. |
+| 02 | `modules/02_generate_pinterest_post_gemini.py` | Génère et valide le texte avec Gemini et les modèles de `prompts/`. |
+| 03 | `modules/03_get_unsplash_photo.py` | Recherche une photo Unsplash. |
+| 04 | `modules/04_download_unsplash_photo.py` | Télécharge les octets en mémoire. |
+| 05 | `modules/05_publish_pinterest_photo_post.py` | Crée un Pin sur le tableau principal via `POST /v5/pins`. |
+| 06 | `modules/06_publish_other_pinterest_boards.py` | Réutilise la photo sur les tableaux secondaires sélectionnés. |
+| 07 | `modules/07_update_sheets_row.py` | Marque la ligne après réussite des publications activées. |
+
+`main.py` orchestre le pipeline, `scheduler.py` le répète et `launcher_gui.py` propose une interface Tkinter. `setup.sh` installe les dépendances et lance les commandes.
+
+## Configuration
+
+Python 3.10+ est requis. Depuis la racine
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-cp .env.example .env
+cp .env.example .env.travel
 ```
 
-Sous PowerShell, activez l’environnement avec `.\.venv\Scripts\Activate.ps1` et utilisez `Copy-Item .env.example .env`. Remplacez les valeurs fictives utiles dans votre environnement ou votre fichier `.env` local. Ne commitez pas ce fichier.
+Sous Windows, utilisez `.venv\Scripts\Activate.ps1` et `Copy-Item .env.example .env.travel`. Les profils disponibles sont `travel`, `automation` et `diario24`. Chaque exécution charge `.env.<profil>`.
 
-## Données et configuration
+Renseignez le classeur et l’onglet Google Sheets, un compte de service Google ou les paramètres OAuth Google existants, ainsi que les clés Gemini et Unsplash. Pour Pinterest, fournissez un jeton déjà obtenu avec les droits de création de Pins et l’identifiant du tableau principal via `PINTEREST_ACCESS_TOKEN` et `PINTEREST_BOARD_ID`. Aucun flux OAuth Pinterest ni renouvellement de jeton n’est implémenté.
 
-Préparez un CSV UTF-8 avec `Article title`, `Published URL` et `Status`. Seules les lignes dont le statut est `Publié` ou `Published` sont retenues. Les colonnes facultatives sont `Destination / geographic focus`, `Editorial theme`, `Suggested article angle`, `description`, `image_url` et `Pinterest shared` (les valeurs `oui` ou `yes` excluent la ligne). L’exemple `examples/articles.csv` illustre le format.
+Copiez `pinterest_boards.example.json` vers le chemin indiqué par `PINTEREST_BOARDS_FILE` pour les tableaux secondaires. Le fichier contient uniquement des objets `id` et `name`. Pour lister les tableaux accessibles avec le jeton configuré, lancez `python updatepinterestboards.py --blog travel`. Le jeton doit aussi autoriser la lecture des tableaux. `PINTEREST_TARGET_BOARD_IDS` et `PINTEREST_EXCLUDED_BOARD_IDS` acceptent des listes séparées par des virgules. Le tableau principal est toujours exclu de la seconde étape.
 
-- `TRAVEL_CSV_PATH` ou `TRAVEL_CSV_URL` indique le fichier local ou l’URL HTTP(S) d’un CSV accessible. `--input` est prioritaire.
-- `PINTEREST_ACCESS_TOKEN` et `PINTEREST_BOARD_ID` sont fournis par votre environnement déjà configuré. Le jeton doit autoriser la création de Pins sur le tableau choisi. Le projet n’implémente ni OAuth ni renouvellement.
-- Si `description` est absente, `GEMINI_API_KEY` et `GEMINI_MODEL` sont nécessaires pour générer le texte avec Gemini. Le profil `travel` ou `automation` produit du français, `diario24` de l’espagnol.
-- Si `image_url` est absente, `UNSPLASH_ACCESS_KEY` est nécessaire pour rechercher une image. Utilisez une URL HTTPS d’image accessible publiquement. Vérifiez les droits d’utilisation des images et les conditions des fournisseurs avant publication.
+La colonne de suivi Pinterest doit être distincte des colonnes existantes. Créez une colonne dédiée et configurez `GOOGLE_SHEET_SHARED_COLUMN`. Par défaut, I est utilisée pour travel/automation et K pour diario24. Les colonnes A:H et A:J respectivement restent réservées aux données existantes. Pour Diario 24, les en-têtes source sont `date`, `jour`, `rubrique`, `nom_article`, `slug`, `published_url`, `image_url`, `modele_gemini`, `statut_publication` et le marqueur Facebook historique peut rester en J.
 
-Aucune clé réelle n’est incluse. Les valeurs `placeholder` sont traitées comme absentes. Le jeton Pinterest est transmis uniquement à l’API Pinterest.
-
-## Essai et publication
-
-Exemple hors ligne, sans appel à Pinterest, Gemini ou Unsplash
+## Exécution
 
 ```bash
-python main.py --dry-run --demo
+python main.py --blog travel --mock
+python main.py --blog travel
+python main.py --blog travel --skip-other-boards
+python main.py --blog travel --target-boards ID_1,ID_2
+python scheduler.py --blog travel
+python launcher_gui.py
 ```
 
-Prévisualisation de vos données, sans appel à Pinterest. Gemini et Unsplash peuvent être sollicités si les colonnes correspondantes sont absentes.
+Le mode `--mock` n’appelle aucun service externe. Pour un test isolé, ajoutez `--module 05 --mock`. Le planificateur utilise `CRON_INTERVAL_MINUTES`. Une exécution réelle publie et écrit dans Sheets.
 
-```bash
-python main.py --dry-run --input examples/articles.csv
-```
+En cas d’échec secondaire, la ligne reste non marquée. Vérifiez les tableaux ayant déjà reçu le Pin avant de relancer, car une nouvelle exécution peut créer des doublons sur ces tableaux.
 
-Publication réelle, après configuration du jeton et du tableau
+## GitHub Actions
 
-```bash
-python main.py --input chemin/vers/articles.csv --profile travel --limit 1
-```
+Le workflow `.github/workflows/scheduled-publication.yml` s’exécute toutes les 20 minutes ou manuellement. Configurez les secrets Actions `ENV_TRAVEL`, `ENV_AUTOMATION`, `ENV_DIARIO24` avec le contenu des profils, `PINTEREST_BOARDS_JSON_TRAVEL`, `PINTEREST_BOARDS_JSON_AUTOMATION`, `PINTEREST_BOARDS_JSON_DIARIO24` avec les listes de tableaux, et `GOOGLE_SERVICE_ACCOUNT_JSON_DIARIO24` pour le compte de service Diario 24. Les profils doivent référencer les fichiers `pinterest_boards.<profil>.json` matérialisés par le workflow. Utilisez `[]` si aucun tableau secondaire n’est souhaité. Les secrets sont retirés du runner à la fin.
 
-Le programme envoie `board_id`, `title`, `description`, `link` et `media_source` à `POST https://api.pinterest.com/v5/pins`. Un HTTP 401 interrompt la publication. Un HTTP 429 est retenté avec attente limitée. Une erreur réseau ou une réponse serveur ambiguë bloque la republication automatique de l’URL pour éviter un doublon.
-
-## Déduplication et exécution périodique
-
-Le journal SQLite `.state/pinterest.sqlite3` conserve les URL par tableau. Les fragments et paramètres `utm_*` sont ignorés pour la comparaison. Utilisez le même journal persistant à chaque exécution. Une entrée `pending` ou `unknown` peut subsister après une interruption. Vérifiez le tableau Pinterest avant toute intervention sur le journal. Si aucun Pin n’a été créé, vous pouvez supprimer uniquement l’entrée concernée de la table `pins` pour autoriser une nouvelle tentative.
-
-Pour planifier, configurez un cron sur une machine disposant des variables et du journal persistant. Exemple à adapter aux chemins absolus
-
-```cron
-0 9 * * * cd /chemin/remote_travel_pinterest_publication && .venv/bin/python main.py --input /chemin/articles.csv >> publication.log 2>&1
-```
-
-Un environnement éphémère sans journal persistant ne garantit pas la déduplication entre exécutions. Le mode `--dry-run` ne modifie pas le journal.
+Le fichier `travel_pinterest_publication.blueprint.json` conserve le scénario Make comme modèle. Configurez dans Make le tableau et l’authentification du module HTTP avant utilisation. L’import et les connexions Make doivent être vérifiés dans votre espace.
 
 ## Tests
 
@@ -66,4 +62,4 @@ Un environnement éphémère sans journal persistant ne garantit pas la dédupli
 python -m unittest discover -s tests -v
 ```
 
-Les tests utilisent des réponses HTTP simulées et ne publient aucun Pin.
+Les tests simulent les services externes. Ne commitez jamais les fichiers `.env.*`, les jetons ou les identifiants Google privés.
