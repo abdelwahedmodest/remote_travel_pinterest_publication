@@ -27,6 +27,8 @@ python -m pip install -r requirements.txt
 cp .env.example .env.travel
 ```
 
+Pour lancer le script source sans dépendre du droit d’exécution du fichier, utilisez `bash setup.sh run --blog travel`. Sous Linux ou macOS, `chmod +x setup.sh` permet aussi de l’exécuter directement.
+
 Sous Windows, utilisez `.venv\Scripts\Activate.ps1` et `Copy-Item .env.example .env.travel`. Les profils disponibles sont `travel`, `automation` et `diario24`. Chaque exécution charge `.env.<profil>`.
 
 Renseignez le classeur et l’onglet Google Sheets, un compte de service Google ou les paramètres OAuth Google existants, ainsi que les clés Gemini et Unsplash. Pour Pinterest, fournissez un jeton déjà obtenu avec les droits de création de Pins et l’identifiant du tableau principal via `PINTEREST_ACCESS_TOKEN` et `PINTEREST_BOARD_ID`. Aucun flux OAuth Pinterest ni renouvellement de jeton n’est implémenté.
